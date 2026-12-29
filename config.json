@@ -18,6 +18,7 @@
   },
   "aulaMonitor": {
     "portalPath": "/portal/",
+    "portalRetryMs": 60000,
     "assetPathPrefix": "/static/js/",
     "maxAssets": 32,
     "assetBytes": 16777216

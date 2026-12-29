@@ -4,7 +4,7 @@ import { checkAulaApi } from '../scripts/check-aula-api'
 import { CONFIG } from '../src/config'
 
 /** Exercise the full monitor against invented public pages and a GitHub issue store; no live data or notifications. */
-const scenario = () => {
+const scenario = (initialPortalResponse?: Response) => {
   const portal = CONFIG.aulaMonitor.portalPath
 
   const main = `${CONFIG.aulaMonitor.assetPathPrefix}main.synthetic.js`
@@ -21,6 +21,12 @@ const scenario = () => {
 
   const requests: string[] = []
 
+  const waits: number[] = []
+
+  const wait = async (ms: number) => {
+    waits.push(ms)
+  }
+
   const fetchPublic: typeof fetch = async (input, init) => {
     const url = new URL(String(input))
 
@@ -32,9 +38,21 @@ const scenario = () => {
 
     assert(init?.signal)
 
-    assert.equal(new Headers(init.headers).has('authorization'), false)
+    const headers = new Headers(init.headers)
+
+    assert.equal(headers.has('authorization'), false)
+
+    assert.equal(headers.has('cookie'), false)
+
+    assert.match(headers.get('user-agent') ?? '', /^Aula-Photo-Downloader-Monitor\b/)
+
+    assert.match(headers.get('accept') ?? '', url.pathname === portal ? /text\/html/ : /javascript/)
 
     requests.push(url.pathname)
+
+    if (initialPortalResponse && url.pathname === portal && requests.length === 1) {
+      return initialPortalResponse
+    }
 
     const source = sources.get(url.pathname)
 
@@ -68,7 +86,8 @@ const scenario = () => {
     portal,
     issues,
     requests,
-    run: async (detectOnly = false) => checkAulaApi({ fetchPublic, github, repository: 'example/plugin', notifyUser: 'example-maintainer', detectOnly }),
+    waits,
+    run: async (detectOnly = false) => checkAulaApi({ fetchPublic, wait, github, repository: 'example/plugin', notifyUser: 'example-maintainer', detectOnly }),
   }
 }
 
@@ -114,6 +133,50 @@ void test('Public Aula monitoring stays silent when supported, then mentions onc
   await monitor.run()
 
   assert.equal(monitor.issues.length, 2)
+})
+
+void test('A temporary portal denial gets one delayed recheck before the public scripts are inspected', async () => {
+  const denial = new Response('Synthetic denial', { status: 403 })
+
+  const monitor = scenario(denial)
+
+  await monitor.run()
+
+  assert(denial.bodyUsed)
+
+  assert.deepEqual(monitor.waits, [CONFIG.aulaMonitor.portalRetryMs])
+
+  assert.deepEqual(monitor.requests, [monitor.portal, monitor.portal, monitor.vendor, monitor.main])
+
+  assert.equal(monitor.issues.length, 0)
+})
+
+void test('Persistent denials, server backoff and denied scripts never imply API compatibility', async () => {
+  const monitor = scenario()
+
+  monitor.sources.set(monitor.portal, new Response(null, { status: 403 }))
+
+  await assert.rejects(monitor.run(), /portal returned HTTP 403/)
+
+  assert.deepEqual(monitor.waits, [CONFIG.aulaMonitor.portalRetryMs])
+
+  assert.deepEqual(monitor.requests, [monitor.portal, monitor.portal])
+
+  assert.equal(monitor.issues.length, 0)
+
+  for (const resource of [monitor.portal, monitor.main]) {
+    const denied = scenario()
+
+    const headers = resource === denied.portal ? { 'Retry-After': '3600' } : undefined
+
+    denied.sources.set(resource, new Response(null, { status: 403, headers }))
+
+    await assert.rejects(denied.run(), /HTTP 403/)
+
+    assert.deepEqual(denied.waits, [])
+
+    assert.equal(denied.issues.length, 0)
+  }
 })
 
 void test('Missing, conflicting, oversized and unavailable public version signals fail without creating an issue', async () => {

@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import process from 'node:process'
+import { setTimeout as delay } from 'node:timers/promises'
 import { pathToFileURL } from 'node:url'
 import { JSDOM } from 'jsdom'
 import ts from 'typescript'
@@ -26,6 +27,7 @@ const githubRequest = (args: string[], body?: object): unknown => JSON.parse(exe
  */
 export const checkAulaApi = async ({
   fetchPublic = fetch,
+  wait = async (ms: number) => delay(ms),
   github = githubRequest,
   repository = process.env.GITHUB_REPOSITORY ?? '',
   notifyUser = process.env.AULA_API_NOTIFY_USER ?? '',
@@ -35,24 +37,43 @@ export const checkAulaApi = async ({
 
   const monitor = CONFIG.aulaMonitor
 
-  /** Bound each public response and reject redirects, including redirects to login or another host. */
+  const portal = new URL(monitor.portalPath, origin).href
+
+  /** Identify the monitor and never follow redirects to a login page or another host. */
+  const request = async (url: string) => fetchPublic(url, {
+    credentials: 'omit',
+    headers: {
+      'Accept': url === portal ? 'text/html' : 'text/javascript, application/javascript',
+      'User-Agent': 'Aula-Photo-Downloader-Monitor (+https://github.com/ohmy-cz/aula-photo-downloader)',
+    },
+    redirect: 'error',
+    signal: AbortSignal.timeout(CONFIG.timing.apiRequestMs),
+  })
+
+  /** Allow one delayed recheck of an intermittent portal denial, before any assets or GitHub issues are read. */
   const read = async (url: string, limit: number): Promise<string> => {
-    const response = await fetchPublic(url, {
-      credentials: 'omit',
-      redirect: 'error',
-      signal: AbortSignal.timeout(CONFIG.timing.apiRequestMs),
-    })
+    let response = await request(url)
+
+    if (url === portal && response.status === 403 && !response.headers.has('retry-after')) {
+      await response.body?.cancel()
+
+      console.warn(`Public Aula portal returned HTTP 403. Rechecking once in ${monitor.portalRetryMs / 1000}s.`)
+
+      await wait(monitor.portalRetryMs)
+
+      response = await request(url)
+    }
 
     if (!response.ok) {
       await response.body?.cancel()
 
-      throw new Error(`Public Aula asset returned HTTP ${response.status}.`)
+      const resource = url === portal ? 'portal' : 'script'
+
+      throw new Error(`Public Aula ${resource} returned HTTP ${response.status}. Could not verify the API version.`)
     }
 
     return new TextDecoder().decode(await readBytes(response, limit, 'api-contract', 'collection-limit'))
   }
-
-  const portal = new URL(monitor.portalPath, origin).href
 
   const document = JSDOM.fragment(await read(portal, CONFIG.limits.apiResponseBytes))
 

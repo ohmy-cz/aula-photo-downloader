@@ -36,7 +36,9 @@ For a future version:
 
 ## Verification
 
-`Monitor Aula API` checks public scripts daily at 07:23 UTC or on manual dispatch. A version newer than `config.json` opens one issue mentioning the owner (override with repository variable `AULA_API_NOTIFY_USER`); open and closed alerts prevent repeats. Enable GitHub mention/email notifications. Missing, conflicting or unavailable declarations fail the workflow. No login, remote script execution or automatic API upgrade occurs. Check locally without GitHub access: `npm run monitor:aula-api -- --detect-only`.
+`Monitor Aula API` checks public scripts daily at 07:23 UTC or on manual dispatch. A version newer than `config.json` opens one issue mentioning the owner (override with repository variable `AULA_API_NOTIFY_USER`). Open and closed alerts prevent repeats. Enable GitHub mention/email notifications.
+
+The monitor identifies itself and requests only public files without signing in or executing remote scripts. If the portal returns HTTP 403 without a `Retry-After` header, the monitor waits `aulaMonitor.portalRetryMs` and tries once more. A continued denial, an unavailable script or a missing or conflicting declaration fails the check. A failed check gives no information about API compatibility. Run `npm run monitor:aula-api -- --detect-only` to verify the version locally without GitHub access.
 
 `npm test` runs workflow integration scenarios for downloads, recovery, message authorization, activation, duplicate imports and checkpoint/DST behavior. The workflow scenarios use mocked Chrome/Aula APIs and actual UI bundles. Isolated helper/schema unit suites and intermediate-state checks are excluded. Test doubles and bundle setup live in `tests/helpers/`; typed ESLint and TypeScript check promises and unused declarations.
 

@@ -1,6 +1,8 @@
 # Contributing
 
-Use Node.js 22.13 or newer; CI uses Node.js 24. Install the exact dependency tree without lifecycle scripts:
+Use Node.js 22.13 or newer. Run `nvm install` from the repository root to use the same Node.js 26 LTS release as CI. Both read `.nvmrc`.
+
+Install the exact dependency tree without lifecycle scripts, then enable the pre-commit hook and run the checks.
 
 ```sh
 npm ci --ignore-scripts
